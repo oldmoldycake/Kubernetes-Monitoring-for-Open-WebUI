@@ -26,7 +26,7 @@ try:
     # Test 2: get_all_pods_by_namespace with specific namespace
     print("2. Testing get_all_pods_by_namespace with namespace 'default':")
     try:
-        result = tools.get_all_pods_by_namespace(namespace="default")
+        result = tools.get_all_pods_by_namespace(namespace="bogwater")
         print(f"   Result: {result}")
     except Exception as e:
         print(f"   Error: {e}")
@@ -54,15 +54,6 @@ try:
     print("5. Testing get_node_information function:")
     try:
         result = tools.get_node_information()
-        print(f"   Result: {result}")
-    except Exception as e:
-        print(f"   Error: {e}")
-    print()
-    
-    # Test 6: create_namespace
-    print("6. Testing create_namespace function:")
-    try:
-        result = tools.create_namespace("test-namespace")
         print(f"   Result: {result}")
     except Exception as e:
         print(f"   Error: {e}")

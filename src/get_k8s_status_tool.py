@@ -12,6 +12,7 @@ licence: MITk
 import os
 import requests
 from kubernetes import client,config
+from kubernetes.utils import parse_quantity
 from datetime import datetime
 from pydantic import BaseModel, Field
 
@@ -22,28 +23,33 @@ class Tools:
         try:
             config.load_kube_config()
             print("External Config Loaded")
-        except:
+        except config.ConfigException:
             config.load_incluster_config()
             print("Internal config loaded")
         
         self.v1_client = client.CoreV1Api()
         self.apps_v1_client = client.AppsV1Api()
+        self.custom_api = client.CustomObjectsApi()
 
     # -- Namespace Info -- 
     def get_all_pods_by_namespace(self, namespace: str = None) -> dict:
         """
             Fetches all currently running pods on the cluster. Will soft by name space if no namespace is given and if namespace is given will fetch all pods running in that namespace.
         """
-
-        namespaces = [namespace] if namespace else [ns.metadata.name for ns in self.v1_client.list_namespace().items]
         pods = []
         if namespace is not None:
             pods = self.v1_client.list_namespaced_pod(namespace=namespace).items
         else:
             pods = self.v1_client.list_pod_for_all_namespaces().items
+        
+        if len(pods) == 0:
+            if namespace is not None:
+                return {"Error": "No pods found in given namespace"}
+            else:
+                return {"Error": "No pods found in any namespace"}
+
         pod_info = {}
         for pod in pods:
-            print("hi")     
             name = pod.metadata.name 
             statuses = pod.status.container_statuses or []
             
@@ -55,7 +61,7 @@ class Tools:
                 }
             pod_container_statuses = {}
             
-            for container_status in pod.status.container_statuses:
+            for container_status in (pod.status.container_statuses or []):
                 container_name = f"Container: {container_status.name}" 
                 pod_info[name][container_name] = {}
                 if container_status.state.running is not None:
@@ -65,7 +71,7 @@ class Tools:
                             "exit_code": container_status.state.terminated.exit_code,
                             "finished_at": container_status.state.terminated.finished_at.strftime("%b %d, %Y at %I:%M %p"),
                             "message": container_status.state.terminated.message,
-                            "reason": container_status.state.terminated.reason,
+                        "reason": container_status.state.terminated.reason,
                             "signal": container_status.state.terminated.signal
                     }
                 elif container_status.state.waiting:
@@ -79,56 +85,84 @@ class Tools:
     # -- Deployment Info --
     def get_all_deployments_by_namespace(self, namespace: str = None) -> dict:
         
-        namespaces = [namespace] if namespace else [ns.metadata.name for ns in self.v1_client.list_namespace().items]
-    
-        deployments = {}
-
-        for namespace in namespaces.items:
-            deployments[namespace] = []
-            namespace_deployments = self.apps_v1_client.list_namespaced_deployment(namespace=namespace)
-
-            for dep in namespace_deployments:
-                deployments[namespace].append(dep.metadata.name)
+        if namespace is not None:
+            deployments = self.apps_v1_client.list_namespaced_deployment(namespace=namespace).items
+        else:
+            deployments = self.apps_v1_client.list_deployment_for_all_namespaces().items
         
-        return deployments
+        deployment_info = {}
+
+        for deployment in deployments:
+            deployment_info[deployment.metadata.name] = {
+                "Namespace": deployment.metadata.namespace,
+                "Generation": deployment.metadata.generation,
+                "Labels": deployment.metadata.labels,
+                "Deletion Timestamp": deployment.metadata.deletion_timestamp,
+                "Finalizers": deployment.metadata.deletion_timestamp,
+                "Owner References": deployment.metadata.owner_references,
+                "Resource Version": deployment.metadata.resource_version,
+                "Annotations": deployment.metadata.annotations
+
+            }
+        return deployment_info
+
 
     # -- Node Info -- 
     def get_node_information(self) -> dict:
+        """
+            Fetch information on each node currently in the cluster.
+        """
+
         nodes = self.v1_client.list_node()
+
+        try:
+            metrics_data = self.custom_api.list_cluster_custom_object(
+                    group="metrics.k8s.io",
+                    version="v1beta1",
+                    plural="nodes"
+            )
+        except Exception as e:
+            print(f"Error: Metriisc Server issues: {e}")
+        
+        metrics_map = {m['metadata']['name']: m['usage'] for m in metrics_data.get('items', [])}
+        
         node_info = {}
         
-        for node in nodes.item:
+        for node in nodes.items:
             name = node.metadata.name
-
-            cpu_capacity = node.status.capacity['cpu']
-            memory_capacity = node.status.capacity['memory']
-
-            internal_ip = "Unknown"
-            for address in node.status.addresses:
-                if address.type == "InternalIP":
-                    internal_ip = address.address
-
-            os_img = node.status.node_info.os_image
-
-            node_info[name] = {
-                    "cpu_usage": cpu_capacity, 
-                    "memory_usage": memory_capcity,
-                    "internal_ip": internal_ip,
-                    "os_img": os_img
-            }
-
-
-            return node_info
+            usage = metrics_map.get(name)
     
-    def create_namespace(self, new_namespace_name: str) -> str:
-        try:
-            namespace_body = {
-                    "metadata": {"name": new_namespace_name}
+            cpu_report = "Metrics Unavalable"
+            mem_report = "Metrics unavalable"
+
+            if usage:
+                # Calculate CPU
+                used_cpu = float(parse_quantity(usage['cpu']))
+                total_cpu = float(parse_quantity(node.status.allocatable.get('cpu', '1')))
+                cpu_percent = (used_cpu / total_cpu * 100) if total_cpu > 0 else 0
+                cpu_report = f"{round(used_cpu, 2)}/{round(total_cpu, 2)} Cores ({int(cpu_percent)}%)"
+
+                # Calculate Memory
+                used_mem = float(parse_quantity(usage['memory']))
+                total_mem = float(parse_quantity(node.status.allocatable.get('memory', '1')))
+                used_gb = round(used_mem / (1024**3), 2)
+                total_gb = round(total_mem / (1024**3), 2)
+                mem_percent = (used_mem / total_mem * 100) if total_mem > 0 else 0
+                mem_report = f"{used_gb}/{total_gb} GB ({int(mem_percent)}%)"
+
+            #Populate return dict
+            node_info[name] = {
+                "Status": "Ready" if any(c.type == 'Ready' and c.status == 'True' for c in node.status.conditions) else "Not Ready",
+                "Role": "Control Plane" if "node-role.kubernetes.io/control-plane" in node.metadata.labels else "Worker",
+                "CPU Usage": cpu_report,
+                "Memory Usage": mem_report,
+                "Creation Time": node.metadata.creation_timestamp.strftime("%b %d, %Y"),
+                "PodCIDR": node.spec.pod_cidr,
+                "Allocatable": node.status.allocatable,
+                "Volumes In Use": len(node.status.volumes_in_use) if node.status.volumes_in_use else 0
             }
-            core_api.create_namespace(body=namespace_body)
-            return "Created new namespace"
-        except:
-            return "Failed to create namespace"
 
 
+
+        return node_info
 
