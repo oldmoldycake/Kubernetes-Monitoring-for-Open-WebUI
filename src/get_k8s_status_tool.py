@@ -1,12 +1,12 @@
 """
 title: Kubernetes monitoring
 author: OldMoldyCake
-author_url: https://website.com
-git_url: https://github.com/username/string-reverse.git
+author_url: https://github.com/oldmoldycake
+git_url: https://github.com/oldmoldycake/Kubernetes-Monitoring-for-Open-WebUI
 description: A tool that gets the system information for every selected server in a Kubernetes Cluster
-required_open_webui_version: v7.1.0
+required_open_webui_version: 0.7.1
 requirements: kubernetes, paramiko
-licence: MITk
+licence: MIT
 """
 
 import os
@@ -123,14 +123,21 @@ class Tools:
             )
         except Exception as e:
             print(f"Error: Metriisc Server issues: {e}")
-        
-        metrics_map = {m['metadata']['name']: m['usage'] for m in metrics_data.get('items', [])}
+        metrics_map = {}
+        try:
+
+            metrics_data = self.custom_api.list_cluster_custom_object(
+                group="metrics.k8s.io", version="v1beta1", plural="nodes"
+            )
+            metrics_map = {m['metadata']['name']: m['usage'] for m in metrics_data.get('items', [])}
+        except Exception as e:
+            print(f"Warning: Metrics Server not available or error fetching metrics: {e}")
         
         node_info = {}
         
         for node in nodes.items:
             name = node.metadata.name
-            usage = metrics_map.get(name)
+            usage = metrics_map.get(name) 
     
             cpu_report = "Metrics Unavalable"
             mem_report = "Metrics unavalable"
