@@ -59,7 +59,7 @@ class Tools:
                 "status": pod.status.phase,
                 "ready conndition": pod.status.conditions[0].type,
                 "pod age": pod.status.start_time.strftime("%b %d, %Y at %I:%M %p"),
-                "restarts": sum(status.restart_count for status in statuses)
+                "restarts": sum(status.restart_count for status in statuses),
                 "node": pod.spec.node_name,
                 "pod_ip": pod.status.pod_ip,
                 }
