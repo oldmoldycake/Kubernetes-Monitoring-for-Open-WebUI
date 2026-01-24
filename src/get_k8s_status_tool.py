@@ -47,9 +47,6 @@ class Tools:
         else:
             pods = self.v1_client.list_pod_for_all_namespaces().items
         
-                return {"Error": "No pods found in given namespace"}
-            else:
-                return {"Error": "No pods found in any namespace"}
 
         pod_info = {}
         
