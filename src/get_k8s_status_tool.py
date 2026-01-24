@@ -34,21 +34,26 @@ class Tools:
     # -- Namespace Info -- 
     def get_all_pods_by_namespace(self, namespace: str = None) -> dict:
         """
-            Fetches all currently running pods on the cluster. Will soft by name space if no namespace is given and if namespace is given will fetch all pods running in that namespace.
+        Fetches comprhensive list of pods for all names spaces or the given one.
+
+        RETURNS: Pod Name, Status, Node Assignment (Host), IP Address, Restart Counts, and Container Exit Codes.
+        Use this to find WHERE a pod is running (Node Name) and its current health.
         """
+        
         pods = []
+        
         if namespace is not None:
             pods = self.v1_client.list_namespaced_pod(namespace=namespace).items
         else:
             pods = self.v1_client.list_pod_for_all_namespaces().items
         
-        if len(pods) == 0:
-            if namespace is not None:
                 return {"Error": "No pods found in given namespace"}
             else:
                 return {"Error": "No pods found in any namespace"}
 
         pod_info = {}
+        
+        #Populate info for each pod
         for pod in pods:
             name = pod.metadata.name 
             statuses = pod.status.container_statuses or []
@@ -58,22 +63,29 @@ class Tools:
                 "ready conndition": pod.status.conditions[0].type,
                 "pod age": pod.status.start_time.strftime("%b %d, %Y at %I:%M %p"),
                 "restarts": sum(status.restart_count for status in statuses)
+                "node": pod.spec.node_name,
+                "pod_ip": pod.status.pod_ip,
                 }
             pod_container_statuses = {}
             
+            #Deal with each possible status for containers in the pod
             for container_status in (pod.status.container_statuses or []):
                 container_name = f"Container: {container_status.name}" 
                 pod_info[name][container_name] = {}
+
+                #Handle if container is running
                 if container_status.state.running is not None:
                     pod_info[name][container_name]["running since"] = container_status.state.running.started_at.strftime("%b %d, %Y at %I:%M %p")
+                #Handle if container is terminated
                 elif container_status.state.terminated is not None:    
                     pod_info[name][container_name]["container terminated"] = {
                             "exit_code": container_status.state.terminated.exit_code,
                             "finished_at": container_status.state.terminated.finished_at.strftime("%b %d, %Y at %I:%M %p"),
                             "message": container_status.state.terminated.message,
-                        "reason": container_status.state.terminated.reason,
+                            "reason": container_status.state.terminated.reason,
                             "signal": container_status.state.terminated.signal
                     }
+                #handle if container is waiting
                 elif container_status.state.waiting:
                     pod_info[name][container_name]["container waiting"] ={
                             "message": container_status.state.waiting.message,
@@ -84,7 +96,11 @@ class Tools:
 
     # -- Deployment Info --
     def get_all_deployments_by_namespace(self, namespace: str = None) -> dict:
-        
+        """
+        Fetches a comprehensive list of deplyments for the given namespace or all namespaces
+
+        Returns: Information about deployments including, namespace, generation, lables, deletion timestamp, finalizers, owner references, resource versionm, annotations
+        """
         if namespace is not None:
             deployments = self.apps_v1_client.list_namespaced_deployment(namespace=namespace).items
         else:
@@ -92,6 +108,7 @@ class Tools:
         
         deployment_info = {}
 
+        #Populate info for deployments
         for deployment in deployments:
             deployment_info[deployment.metadata.name] = {
                 "Namespace": deployment.metadata.namespace,
@@ -111,6 +128,8 @@ class Tools:
     def get_node_information(self) -> dict:
         """
             Fetch information on each node currently in the cluster.
+
+            Returns: Information on the nodes including CPU usage, memory useage, role, status, creation time, pod CIDR, columes in use, and allocatable resources
         """
 
         nodes = self.v1_client.list_node()
@@ -168,8 +187,6 @@ class Tools:
                 "Allocatable": node.status.allocatable,
                 "Volumes In Use": len(node.status.volumes_in_use) if node.status.volumes_in_use else 0
             }
-
-
 
         return node_info
 
